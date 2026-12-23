@@ -1,0 +1,11 @@
+[Unit]
+Description=Postbote: neue Gmail-Mails und Signal-Fragen mit Claude prüfen
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONUNBUFFERED=1
+# nach dem Aufwachen kurz auf Internet warten
+ExecStartPre=-/bin/bash -c 'for i in {1..20}; do getent hosts imap.gmail.com >/dev/null && exit 0; sleep 15; done'
+ExecStart=%h/.local/bin/postbote.py
+TimeoutStartSec=30min

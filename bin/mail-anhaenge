@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Text aus allen Anhängen einer E-Mail holen (für den Postboten).
+
+  mail-anhaenge datei.eml [weitere.eml …]   Text aller Anhänge ausgeben
+
+PDF (pdftotext, bei Scans Texterkennung), Bilder (Texterkennung, deutsch),
+Word/LibreOffice/Excel (docx, odt, ods, xlsx), Text/CSV/HTML, weitergeleitete Mails (.eml).
+Liest nur. Anhänge werden nie ausgeführt, nur in einem temporären Ordner ausgewertet,
+der danach gelöscht wird.
+"""
+import email
+import email.policy
+import html
+import re
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+MAX_JE_ANHANG = 8000
+MAX_OCR_SEITEN = 5
+MIN_BILD_BYTES = 15000  # kleinere Bilder sind meist Logos/Signaturen
+ZEITLIMIT = 120
+
+
+def _sauber(text):
+    text = re.sub(r"[ \t\r\f\v]+", " ", text)
+    return re.sub(r"\n\s*\n+", "\n\n", text).strip()
+
+
+def _xml_text(roh):
+    roh = re.sub(r"</(w:p|text:p|text:h|row|si)>", "\n", roh)
+    roh = re.sub(r"<(w:tab|text:tab)[^>]*/>", "\t", roh)
+    return html.unescape(re.sub(r"(?s)<[^>]+>", " ", roh))
+
+
+def _ocr(bild, tmp):
+    r = subprocess.run(["tesseract", str(bild), "-", "-l", "deu+eng"],
+                       capture_output=True, text=True, timeout=ZEITLIMIT, cwd=tmp)
+    return r.stdout
+
+
+def _pdf(pfad, tmp):
+    r = subprocess.run(["pdftotext", "-layout", str(pfad), "-"],
+                       capture_output=True, text=True, timeout=ZEITLIMIT, cwd=tmp)
+    text = r.stdout
+    if len(text.strip()) >= 50:
+        return text
+    # wohl ein Scan → Texterkennung auf den ersten Seiten
+    subprocess.run(["pdftoppm", "-r", "200", "-png", "-l", str(MAX_OCR_SEITEN), str(pfad),
+                    str(Path(tmp) / "seite")], capture_output=True, timeout=ZEITLIMIT, cwd=tmp)
+    seiten = sorted(Path(tmp).glob("seite*.png"))
+    text = "\n".join(_ocr(s, tmp) for s in seiten)
+    return "(Scan, per Texterkennung gelesen)\n" + text if text.strip() else ""
+
+
+def _office(pfad):
+    with zipfile.ZipFile(pfad) as z:
+        namen = z.namelist()
+        if "word/document.xml" in namen:
+            teile = ["word/document.xml"]
+        elif "content.xml" in namen:
+            teile = ["content.xml"]
+        else:  # xlsx: geteilte Zeichenketten + Blätter
+            teile = [n for n in namen if n == "xl/sharedStrings.xml"
+                     or re.match(r"xl/worksheets/sheet\d+\.xml", n)]
+        return "\n".join(_xml_text(z.read(n).decode("utf-8", "replace")) for n in teile)
+
+
+def text_aus_anhang(name, typ, daten):
+    """Gibt den Text eines Anhangs zurück (oder eine kurze Notiz, warum nicht)."""
+    endung = Path(name).suffix.lower()
+    with tempfile.TemporaryDirectory(prefix="postbote-") as tmp:
+        datei = Path(tmp) / ("anhang" + re.sub(r"[^.a-z0-9]", "", endung)[:8])
+        datei.write_bytes(daten)
+        try:
+            if typ == "application/pdf" or endung == ".pdf":
+                text = _pdf(datei, tmp)
+            elif typ.startswith("image/") or endung in (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp", ".bmp"):
+                text = _ocr(datei, tmp)
+                text = "(Bild, per Texterkennung gelesen)\n" + text if text.strip() else ""
+            elif endung in (".docx", ".odt", ".ods", ".xlsx"):
+                text = _office(datei)
+            elif typ.startswith("text/") or endung in (".txt", ".csv", ".md", ".html", ".htm", ".xml", ".ics", ".vcf"):
+                text = daten.decode("utf-8", "replace")
+                if "html" in typ or endung in (".html", ".htm"):
+                    text = html.unescape(re.sub(r"(?s)<[^>]+>", " ",
+                                                re.sub(r"(?is)<(script|style).*?</\1>", " ", text)))
+            elif typ == "message/rfc822" or endung == ".eml":
+                inner = email.message_from_bytes(daten, policy=email.policy.default)
+                return weitergeleitet(inner)
+            else:
+                return f"(Dateityp {typ or endung} wird nicht ausgelesen)"
+        except subprocess.TimeoutExpired:
+            return "(Auslesen hat zu lange gedauert, abgebrochen)"
+        except Exception as e:
+            return f"(konnte nicht gelesen werden: {e.__class__.__name__})"
+    text = _sauber(text)
+    if not text:
+        return "(kein Text gefunden)"
+    return text[:MAX_JE_ANHANG] + (" […gekürzt]" if len(text) > MAX_JE_ANHANG else "")
+
+
+def weitergeleitet(msg):
+    teil = msg.get_body(preferencelist=("plain", "html"))
+    body = ""
+    if teil is not None:
+        try:
+            body = teil.get_content()
+        except Exception:
+            body = ""
+        if teil.get_content_type() == "text/html":
+            body = html.unescape(re.sub(r"(?s)<[^>]+>", " ", body))
+    kopf = f"Weitergeleitete Mail von {msg.get('From', '')}, Betreff: {msg.get('Subject', '')}"
+    rest = "".join(f"\n[Anhang darin: {n}]\n{t}\n" for n, t in anhaenge(msg))
+    return _sauber(f"{kopf}\n{body}")[:MAX_JE_ANHANG] + rest
+
+
+def anhaenge(msg):
+    """Liste (Dateiname, Text) aller Anhänge einer Mail; der eigentliche Mailtext zählt nicht."""
+    try:
+        body = msg.get_body(preferencelist=("plain", "html"))
+    except Exception:
+        body = None
+    ergebnis = []
+    for part in msg.iter_attachments() if msg.is_multipart() else []:
+        ergebnis += _teil(part, body)
+    return ergebnis
+
+
+def _teil(part, body):
+    if part is body:
+        return []
+    typ = part.get_content_type()
+    name = part.get_filename() or f"ohne Namen ({typ})"
+    if typ == "message/rfc822":
+        inner = part.get_payload(0) if part.is_multipart() else None
+        return [(name, weitergeleitet(inner))] if inner is not None else []
+    if part.is_multipart():  # verschachtelt, z. B. multipart/mixed in multipart/mixed
+        return [x for p in part.iter_attachments() for x in _teil(p, body)]
+    daten = part.get_payload(decode=True) or b""
+    if typ.startswith("image/") and len(daten) < MIN_BILD_BYTES:
+        return []
+    return [(name, text_aus_anhang(name, typ, daten))]
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        sys.exit(__doc__)
+    for pfad in sys.argv[1:]:
+        msg = email.message_from_bytes(Path(pfad).read_bytes(), policy=email.policy.default)
+        liste = anhaenge(msg)
+        print(f"=== {pfad}: {len(liste)} Anhänge ===")
+        for name, text in liste:
+            print(f"\n--- Anhang: {name} ---\n{text}")
+
+
+if __name__ == "__main__":
+    main()
