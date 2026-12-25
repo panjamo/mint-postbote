@@ -1,4 +1,4 @@
-# postbote
+# mint-postbote
 
 Persönlicher Mail-Assistent. Er prüft alle 5 Minuten das Gmail-Postfach, lässt Claude neue Mails samt Anhängen bewerten und
 meldet nur, was wichtig ist.
@@ -21,6 +21,8 @@ Bewertung an Claude.
 Für Linux Mint / Ubuntu. Als normaler Benutzer, ohne sudo:
 
 ```bash
+git clone https://github.com/panjamo/mint-postbote.git
+cd mint-postbote
 ./install.sh --pruefen   # zeigt nur, was fehlt
 ./install.sh             # richtet ein
 ```
@@ -30,7 +32,7 @@ legt es als `.vorher` beiseite. Was von Hand zu tun bleibt, steht am Ende der Au
 
 Außerdem nötig:
 
-- Claude Code, [signal-cli](https://github.com/AsamK/signal-cli) (`signal-cli link -n Postbote`), `csearch` und `keyring-secret` aus den Repos `csearch` und `linux-werkzeuge`
+- Claude Code, [signal-cli](https://github.com/AsamK/signal-cli) (`signal-cli link -n Postbote`), `csearch` und `keyring-secret` aus den Repos [mint-csearch](https://github.com/panjamo/mint-csearch) und [mint-werkzeuge](https://github.com/panjamo/mint-werkzeuge)
 - ein Gmail-App-Passwort: `keyring-secret store postbote-gmail 'Postbote Gmail'`
 
 **Nur auf einem Rechner je Postfach laufen lassen**, sonst wird doppelt gemeldet und geantwortet.

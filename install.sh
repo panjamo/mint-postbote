@@ -11,7 +11,7 @@ if ! systemctl --user is-enabled -q postbote.timer 2>/dev/null; then
 fi
 pakete python3 poppler-utils tesseract-ocr tesseract-ocr-deu libnotify-bin
 programm claude "https://claude.com/claude-code"
-programm keyring-secret "aus dem Repo linux-werkzeuge: ./install.sh system"
+programm keyring-secret "aus dem Repo mint-werkzeuge: ./install.sh system"
 programm csearch "aus dem Repo csearch"
 programm signal-cli "https://github.com/AsamK/signal-cli/releases"
 ordner "$REPO"
