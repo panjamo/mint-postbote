@@ -10,3 +10,8 @@ Nicht im Repo: Stand und Log (`~/.local/state/postbote/`), Gmail-App-Passwort (S
 Themenlisten (`00_Postbote.md` je Thema).
 
 Änderungen immer hier machen, nicht die Verknüpfungen ersetzen (z. B. mit `sed -i`).
+
+## Einrichten auf einem anderen Rechner
+
+`./install.sh --pruefen` zeigt, was fehlt, `./install.sh` richtet ein (fragt vor sudo und Timern).
+Der Postbote darf nur auf einem Rechner laufen, sonst wird doppelt gemeldet und geantwortet.
